@@ -1,0 +1,204 @@
+// ── WebSocket manager (§3, §4.2, §7.1/7.3) ──────────────────────────────────
+// Owns both sockets (cognition + intervention), reconnects with backoff, routes
+// every frame into the store keyed by session_id, and fires onReconnect so REST
+// state can be re-hydrated (the sockets have no replay).
+
+import { storeApi } from './store';
+import type { AlertSeverity, Intervention, InterventionType, Mission, TelemetryMetrics } from './types';
+
+interface ManagedSocket {
+  ws: WebSocket | null;
+  retries: number;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+export class WsManager {
+  private baseUrl: string;
+  private token: string;
+  private onReconnect: () => void;
+  private mounted = true;
+  private cog: ManagedSocket = { ws: null, retries: 0, timer: null };
+  private iv: ManagedSocket = { ws: null, retries: 0, timer: null };
+
+  constructor(baseUrl: string, token: string, onReconnect: () => void) {
+    this.baseUrl = baseUrl.replace(/^http/, 'ws');
+    this.token = token;
+    this.onReconnect = onReconnect;
+  }
+
+  start() {
+    this.connectCognition();
+    this.connectIntervention();
+  }
+
+  stop() {
+    this.mounted = false;
+    for (const s of [this.cog, this.iv]) {
+      if (s.timer) clearTimeout(s.timer);
+      if (s.ws) s.ws.close();
+    }
+  }
+
+  private backoff(s: ManagedSocket, reconnect: () => void) {
+    if (!this.mounted) return;
+    const delay = Math.min(1000 * 2 ** s.retries, 30000) + Math.random() * 1000;
+    s.retries++;
+    s.timer = setTimeout(reconnect, delay);
+  }
+
+  private connectCognition() {
+    if (!this.mounted) return;
+    storeApi.setConnection({ cognition: this.cog.retries === 0 ? 'connecting' : 'reconnecting' });
+    const url = `${this.baseUrl}/api/v1/stream/cognition?token=${encodeURIComponent(this.token)}`;
+    const ws = new WebSocket(url);
+    this.cog.ws = ws;
+
+    ws.onopen = () => { this.cog.retries = 0; storeApi.setConnection({ cognition: 'live' }); };
+    ws.onmessage = (e) => this.handleCognition(e.data);
+    ws.onerror = () => storeApi.setConnection({ cognition: 'reconnecting' });
+    ws.onclose = () => {
+      if (!this.mounted) return;
+      storeApi.setConnection({ cognition: 'reconnecting' });
+      this.backoff(this.cog, () => this.connectCognition());
+    };
+  }
+
+  private connectIntervention() {
+    if (!this.mounted) return;
+    storeApi.setConnection({ intervention: this.iv.retries === 0 ? 'connecting' : 'reconnecting' });
+    const url = `${this.baseUrl}/api/v1/stream/intervention?token=${encodeURIComponent(this.token)}`;
+    const ws = new WebSocket(url);
+    this.iv.ws = ws;
+
+    ws.onopen = () => {
+      const wasDown = this.iv.retries > 0;
+      this.iv.retries = 0;
+      storeApi.setConnection({ intervention: 'live' });
+      if (wasDown) this.onReconnect(); // catch-up (§7.3)
+    };
+    ws.onmessage = (e) => this.handleIntervention(e.data);
+    ws.onerror = () => storeApi.setConnection({ intervention: 'reconnecting' });
+    ws.onclose = () => {
+      if (!this.mounted) return;
+      storeApi.setConnection({ intervention: 'reconnecting' });
+      this.backoff(this.iv, () => this.connectIntervention());
+    };
+  }
+
+  private handleCognition(raw: string) {
+    try {
+      const data = JSON.parse(raw) as { session_id?: string; intent?: string; rationale?: string };
+      const missionId = data.session_id || 'global';
+      storeApi.appendCognition(missionId, {
+        intent: data.intent ?? '',
+        rationale: data.rationale ?? '',
+        t: Date.now(),
+      });
+    } catch { /* ignore malformed */ }
+  }
+
+  private handleIntervention(raw: string) {
+    let frame: { session_id?: string; type?: string; payload?: Record<string, unknown> };
+    try { frame = JSON.parse(raw); } catch { return; }
+    const p = frame.payload ?? {};
+    const missionId = frame.session_id || (p.mission_id as string) || undefined;
+    const now = Date.now();
+
+    switch (frame.type) {
+      case 'state_change': {
+        const st = p.state as Mission['status'];
+        if (missionId) {
+          storeApi.patchMission(missionId, { status: st });
+          storeApi.appendTimeline({ id: `${missionId}-${now}`, missionId, kind: 'state_change', label: `→ ${st}`, t: now });
+        }
+        if (st === 'AWAITING_HUMAN' && missionId) {
+          storeApi.enqueueIntervention({
+            key: `${missionId}-${p.task_id ?? 'x'}`,
+            type: 'awaiting_human',
+            missionId,
+            taskId: p.task_id != null ? String(p.task_id) : undefined,
+            createdAt: now,
+          });
+          this.alert('warning', `Mission ${missionId} awaits human input`, missionId);
+        }
+        break;
+      }
+      case 'intervention_request': {
+        const type = (p.intervention_type as InterventionType) || 'unknown';
+        const iv: Intervention = {
+          key: `${missionId ?? 'm'}-${p.task_id ?? 'x'}`,
+          type,
+          missionId,
+          taskId: p.task_id != null ? String(p.task_id) : undefined,
+          url: p.url as string | undefined,
+          question: p.question as string | undefined,
+          choices: p.choices as string[] | undefined,
+          createdAt: now,
+        };
+        storeApi.enqueueIntervention(iv);
+        this.alert('critical', `${type} needed${missionId ? ` · ${missionId}` : ''}`, missionId);
+        break;
+      }
+      case 'artifact_manifest': {
+        const arts = (p.artifacts as { id: string; filename?: string }[]) || [];
+        if (missionId) {
+          for (const a of arts) {
+            storeApi.appendTimeline({ id: `${missionId}-art-${a.id}`, missionId, kind: 'artifact', label: `artifact: ${a.filename ?? a.id}`, t: now });
+          }
+        }
+        break;
+      }
+      case 'mission_update': {
+        if (p.missions) storeApi.upsertMissions(p.missions as Mission[]);
+        else if (missionId) storeApi.patchMission(missionId, p as Partial<Mission>);
+        break;
+      }
+      case 'budget_update': {
+        if (p.pool) storeApi.setBudget(p.pool as import('./types').BudgetPool);
+        break;
+      }
+      case 'checkpoint': {
+        if (missionId) storeApi.appendTimeline({ id: `${missionId}-cp-${now}`, missionId, kind: 'checkpoint', label: `checkpoint @ iter ${p.loop_iteration ?? '?'}`, t: now });
+        break;
+      }
+      case 'interruption': {
+        if (missionId) {
+          storeApi.appendTimeline({ id: `${missionId}-int-${now}`, missionId, kind: 'interruption', label: `interrupted: ${p.reason ?? 'unknown'}`, detail: p.tool as string, t: now });
+          this.alert('warning', `Mission ${missionId} interrupted`, missionId);
+        }
+        break;
+      }
+      case 'tool_execution': {
+        if (missionId) storeApi.appendTimeline({ id: `${missionId}-tool-${now}`, missionId, kind: 'tool', label: `tool: ${p.tool ?? '?'}`, detail: p.status as string, t: now });
+        break;
+      }
+      case 'alert': {
+        this.alert((p.severity as AlertSeverity) || 'info', String(p.message ?? 'alert'), missionId);
+        break;
+      }
+      case 'telemetry':
+      case 'telemetry_heartbeat': {
+        // Backend Phase 6 emits live telemetry frames between the 3s /telemetry polls.
+        // Payload may be a partial slice — fill missing fields so pushTelemetry is safe.
+        const m = (p.metrics ?? p) as Partial<TelemetryMetrics>;
+        const metrics: TelemetryMetrics = {
+          cpu: Number(m.cpu ?? 0),
+          ramUsed: Number(m.ramUsed ?? 0),
+          ramTotal: Number(m.ramTotal ?? 0),
+          inputTokens: Number(m.inputTokens ?? 0),
+          outputTokens: Number(m.outputTokens ?? 0),
+          burnRate: Number(m.burnRate ?? 0),
+          ceilActive: Boolean(m.ceilActive ?? false),
+        };
+        storeApi.pushTelemetry(metrics);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private alert(severity: AlertSeverity, message: string, missionId?: string) {
+    storeApi.pushAlert({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, severity, message, missionId, t: Date.now() });
+  }
+}
