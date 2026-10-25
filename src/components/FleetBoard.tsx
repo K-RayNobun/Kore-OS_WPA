@@ -19,11 +19,6 @@ export function FleetBoard({ onOpen }: { onOpen: (m: Mission) => void }) {
   const missions = useStore((s) => Object.values(s.missions), (a, b) => a.length === b.length);
   const focused = useStore((s) => s.focusedMissionId);
 
-  // Keep the store's ordered id list in sync so the keyboard layer can navigate it.
-  useEffect(() => {
-    storeApi.setFleetOrder(filtered.map((m) => m.missionId));
-  }, [filtered]);
-
   // Scroll the focused card into view as the operator moves with J/K.
   useEffect(() => {
     if (!focused) return;
@@ -51,6 +46,14 @@ export function FleetBoard({ onOpen }: { onOpen: (m: Mission) => void }) {
       return (b.startedAt ? Date.parse(b.startedAt) : 0) - (a.startedAt ? Date.parse(a.startedAt) : 0);
     });
   }, [missions, filter, status, sort]);
+
+  // Keep the store's ordered id list in sync so the keyboard layer can navigate it.
+  // (Must run AFTER `filtered` is declared — moved below its definition to fix
+  // the TDZ violation "Block-scoped variable 'filtered' used before its
+  // declaration" reported by tsc.)
+  useEffect(() => {
+    storeApi.setFleetOrder(filtered.map((m) => m.missionId));
+  }, [filtered]);
 
   if (matrix) {
     return <EisenhowerMatrix missions={missions} onOpen={onOpen} onClose={() => setMatrix(false)} />;

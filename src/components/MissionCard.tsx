@@ -2,7 +2,7 @@ import type { Mission } from '../types';
 import { quadrant, QUADRANT_META, recurrenceLabel } from '../policy';
 import { formatTokens } from '../format';
 import { Repeat, Clock, Zap, ListChecks } from 'lucide-react';
-import { StatusBadge } from './ui';
+import { StatusBadge, cx } from './ui';
 
 export function MissionCard({ mission, onOpen, focused }: { mission: Mission; onOpen: () => void; focused?: boolean }) {
   const attrs = mission.attributes || ({ urgency: 0, importance: 0, tags: [] } as unknown as Mission['attributes']);
