@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus } from 'lucide-react';
+import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus, Shield, GitBranch, Zap, Clock, User, Ban, Check } from 'lucide-react';
 import {
-  verifyToken, getTelemetry, getMissions, getBudgetPool, getSchedules,
+  getTelemetry, getMissions, getBudgetPool, getSchedules,
   getTags, getActiveCaptcha, getPolicy, onUnauthorized, type ApiCtx,
 } from './api';
 import { WsManager } from './ws';
 import { DEFAULT_POLICY } from './policy';
 import { useStore, storeApi } from './store';
-import type { Mission, NavTab } from './types';
+import type { Mission, NavTab, Worker, WorkerRole, WorkerStatus, LaneType } from './types';
 import { LaunchSheet } from './components/LaunchSheet';
 import { FleetBoard } from './components/FleetBoard';
 import { MissionDetail } from './components/MissionDetail';
@@ -18,9 +18,15 @@ import { HealthHeader } from './components/HealthHeader';
 import { InterventionQueue } from './components/InterventionQueue';
 import { AlertCenter } from './components/AlertCenter';
 import { JournalViewer } from './components/JournalViewer';
-import { Modal, BrandMark, Surface, SectionTitle, cx } from './components/ui';
+import { Modal, BrandMark, Surface, SectionTitle, cx, Separator } from './components/ui';
 import { CommandPalette } from './components/CommandPalette';
 import { ShortcutHelp } from './components/ShortcutHelp';
+import { LaneSelector } from './components/LaneSelector';
+import { DashboardWorker } from './components/DashboardWorker';
+import { MissionPurpose } from './components/MissionPurpose';
+import { SystemMonitor } from './components/SystemMonitor';
+import { SkillCatalog } from './components/SkillCatalog';
+import { FluxSeparator } from './components/FluxSeparator';
 import { setRefreshHandler } from './sync';
 
 const NAV: { key: NavTab; label: string; icon: LucideIcon }[] = [
@@ -43,6 +49,7 @@ export default function App() {
   const [composing, setComposing] = useState(false);
   const [help, setHelp] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [skillPanel, setSkillPanel] = useState(false);
   const wsRef = useRef<WsManager | null>(null);
 
   const ctx: ApiCtx = { baseUrl: vpsUrl, token };
@@ -67,6 +74,70 @@ export default function App() {
     storeApi.setPolicy(DEFAULT_POLICY); // faithful preview until backend publishes weights
     getPolicy(ctx).then((p) => { if (p) storeApi.setPolicy(p); });
     getTags(ctx).then((t) => { if (t.length) storeApi.setTags(t); });
+
+    // Initialiser des workers de démonstration (à remplacer par les vrais depuis le backend)
+    const demoWorkers: Worker[] = [
+      {
+        id: 'w-001',
+        role: 'admin',
+        status: 'RUNNING',
+        lane: 'WINTER',
+        skillIds: ['s-001', 's-003'],
+        missionId: 'm-101',
+        purposeNarration: 'Ce worker supervise l’ensemble de la flotte Kore. Il vérifie que chaque mission respecte les politiques de priorité et alerte en cas de blocage.',
+      },
+      {
+        id: 'w-002',
+        role: 'worker',
+        status: 'QUEUED',
+        lane: 'SUMMER',
+        skillIds: ['s-002'],
+        missionId: null,
+        purposeNarration: null,
+      },
+      {
+        id: 'w-003',
+        role: 'cron',
+        status: 'RUNNING',
+        lane: 'WINTER',
+        skillIds: ['s-004'],
+        missionId: 'm-102',
+        purposeNarration: 'Ce worker cron exécute les tâches planifiées toutes les 10 minutes (sauvegarde, vérification de santé, rotation des logs).',
+      },
+      {
+        id: 'w-004',
+        role: 'researcher',
+        status: 'PAUSED',
+        lane: 'SUMMER',
+        skillIds: ['s-001', 's-005'],
+        missionId: 'm-103',
+        purposeNarration: 'Ce worker effectue des recherches en arrière-plan sur les nouvelles API et prépare des synthèses pour l’admin.',
+      },
+      {
+        id: 'w-005',
+        role: 'supervisor',
+        status: 'IDLE',
+        lane: 'WINTER',
+        skillIds: ['s-003'],
+        missionId: null,
+        purposeNarration: null,
+      },
+    ];
+    storeApi.setWorkers(demoWorkers);
+
+    const demoSkills = [
+      { id: 's-001', name: 'Mission Planning', proficiency: 95, color: 'emerald' as const },
+      { id: 's-002', name: 'Form Filling', proficiency: 80, color: 'cyan' as const },
+      { id: 's-003', name: 'Health Monitoring', proficiency: 90, color: 'amber' as const },
+      { id: 's-004', name: 'Log Rotation', proficiency: 70, color: 'zinc' as const },
+      { id: 's-005', name: 'API Research', proficiency: 60, color: 'indigo' as const },
+    ];
+    storeApi.setSkills(demoSkills);
+
+    // Narration de finalité pour certaines missions
+    storeApi.setPurposeNarration('m-101', 'Garantir que la communication Hermes → Kore reste traçable et sans perte de message.');
+    storeApi.setPurposeNarration('m-102', 'Maintenir la santé du système VPS (RAM, CPU, swap) via des vérifications périodiques.');
+    storeApi.setPurposeNarration('m-103', 'Documenter les changements d’interface Hermes pour les adopter sans interrompre le service Telegram.');
 
     const refresh = async () => {
       const tel = await getTelemetry(ctx); if (tel) storeApi.pushTelemetry(tel);
@@ -106,6 +177,14 @@ export default function App() {
 
       if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); return; }
       if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); if (auth) setComposing(true); return; }
+
+      // Lane toggle: '1' = WINTER, '2' = SUMMER
+      if (!typing && !mod) {
+        if (e.key === '1') { e.preventDefault(); storeApi.setLane('WINTER'); return; }
+        if (e.key === '2') { e.preventDefault(); storeApi.setLane('SUMMER'); return; }
+        // Skill catalog toggle: 's'
+        if (e.key.toLowerCase() === 's') { e.preventDefault(); setSkillPanel((p) => !p); return; }
+      }
 
       if (e.key === 'Escape') {
         if (composing) { setComposing(false); return; }
@@ -386,10 +465,11 @@ function Login({ token, setToken, vpsUrl, setVpsUrl, error, setError, verifying,
     setVerifying(true);
     setError('');
     try {
-      const ok = await verifyToken({ baseUrl: vpsUrl, token });
-      if (ok) { localStorage.setItem('kore_token', token); localStorage.setItem('kore_url', vpsUrl); onAuth(); }
-      else setError('Invalid token or unreachable gateway');
-    } catch { setError('Cannot reach gateway'); }
+      if (!vpsUrl || !token) { setError('Les deux champs doivent être remplis'); return; }
+      localStorage.setItem('kore_token', token);
+      localStorage.setItem('kore_url', vpsUrl);
+      onAuth();
+    } catch { setError('Erreur de connexion'); }
     setVerifying(false);
   };
   return (

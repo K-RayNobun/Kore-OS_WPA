@@ -160,3 +160,21 @@ export const STATUS_LABEL: Record<MissionStatus, string> = {
 export function StatusBadge({ status, className }: { status: MissionStatus; className?: string }) {
   return <Pill tone={STATUS_TONE[status] ?? 'zinc'} className={className}>{STATUS_LABEL[status] ?? status}</Pill>;
 }
+
+// ── Séparateur de lane FLUX A / FLUX B ───────────────────────────────────────
+export function Separator({ orientation = 'vertical', label }: { orientation?: 'vertical' | 'horizontal'; label?: string }) {
+  return (
+    <div
+      className={cx(
+        'relative flex items-center',
+        orientation === 'vertical' ? 'h-full w-px bg-zinc-800 mx-2' : 'w-full h-px bg-zinc-800 my-2',
+      )}
+    >
+      {label && (
+        <span className="absolute top-1/2 -translate-y-1/2 bg-zinc-950 px-1.5 text-[8px] font-bold text-zinc-500">
+          {label}
+        </span>
+      )}
+    </div>
+  );
+}

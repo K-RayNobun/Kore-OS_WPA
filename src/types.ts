@@ -231,3 +231,33 @@ export interface IpcFrameEnvelope {
 
 // ── Navigation ──────────────────────────────────────────────────────────────
 export type NavTab = 'fleet' | 'monitor' | 'schedules' | 'budget' | 'settings';
+
+// ── Lanes (lane SUMMER = parallel work isolation, lane WINTER = single flow) ──
+export type LaneType = 'WINTER' | 'SUMMER';
+
+// ── Workers (sub-agents) ────────────────────────────────────────────────────
+export type WorkerRole = 'admin' | 'supervisor' | 'worker' | 'cron' | 'researcher';
+export type WorkerStatus = 'QUEUED' | 'RUNNING' | 'PAUSED' | 'BLOCKED' | 'IDLE' | 'COMPLETED' | 'FAILED';
+
+export interface Worker {
+  id: string;
+  role: WorkerRole;
+  status: WorkerStatus;
+  lane: LaneType;
+  skillIds: string[];
+  missionId: string | null;
+  purposeNarration: string | null;
+}
+
+export interface Skill {
+  id: string;
+  name: string;
+  proficiency: number; // 0–100
+  color: string;
+}
+
+export interface MissionPurpose {
+  missionId: string;
+  narrativeText: string;
+  priority: number; // 0–4
+}

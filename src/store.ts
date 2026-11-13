@@ -7,7 +7,8 @@ import { emitUnauthorized } from './api';
 import type {
   Mission, TelemetryMetrics, TelemetrySample, BudgetPool, Schedule,
   Intervention, AlertEntry, CognitionEntry, TimelineEntry, SocketStatus,
-  GatewayHealth, PolicyConfig,
+  GatewayHealth, PolicyConfig, LaneType, Worker, Skill, MissionPurpose,
+  WorkerStatus,
 } from './types';
 
 export interface AppState {
@@ -16,6 +17,7 @@ export interface AppState {
     intervention: SocketStatus;
     gateway: GatewayHealth;
   };
+  lane: LaneType;
   missions: Record<string, Mission>;
   cognition: Record<string, CognitionEntry[]>;   // by missionId ('global' fallback)
   timeline: Record<string, TimelineEntry[]>;      // by missionId
@@ -30,6 +32,10 @@ export interface AppState {
   fleetOrder: string[];                            // ordered mission ids for keyboard nav
   focusedMissionId: string | null;
   pendingSync: number;                             // offline mutations queued in the SW
+  // ── Lane / worker / skill extensions (SUMMER lane) ─────────────────────────
+  workers: Worker[];
+  skills: Skill[];
+  purposeNarration: Record<string, string>;        // missionId -> narrative text
 }
 
 const COGNITION_CAP = 500;
@@ -40,6 +46,7 @@ const ALERT_CAP = 100;
 function initialState(): AppState {
   return {
     connection: { cognition: 'closed', intervention: 'closed', gateway: 'down' },
+    lane: 'WINTER',
     missions: {},
     cognition: {},
     timeline: {},
@@ -54,6 +61,10 @@ function initialState(): AppState {
     fleetOrder: [],
     focusedMissionId: null,
     pendingSync: 0,
+    // ── Lane / worker / skill extensions (SUMMER lane) ─────────────────────────
+    workers: [],
+    skills: [],
+    purposeNarration: {},
   };
 }
 
@@ -83,6 +94,8 @@ const storeApi = {
   pushTelemetry, setBudget, setSchedules, setPolicy, setTags,
   enqueueIntervention, dequeueIntervention, pushAlert, markAlertsRead,
   setFleetOrder, setFocusedMission, setPendingSync,
+  // ── Lane / worker / skill mutators ───────────────────────────────────────
+  setLane, setWorkers, setSkills, addWorker, updateWorkerStatus, setPurposeNarration,
 };
 
 // ── Mutators ────────────────────────────────────────────────────────────────
@@ -171,6 +184,36 @@ function setFocusedMission(id: string | null) {
 function setPendingSync(n: number) {
   if (state.pendingSync === n) return;
   storeApi.set({ pendingSync: n });
+}
+
+// ── Lane / worker / skill mutators (SUMMER lane) ───────────────────────────
+
+function setLane(lane: LaneType) {
+  storeApi.set({ lane });
+}
+
+function setWorkers(workers: Worker[]) {
+  storeApi.set({ workers });
+}
+
+function setSkills(skills: Skill[]) {
+  storeApi.set({ skills });
+}
+
+function addWorker(worker: Worker) {
+  storeApi.set({ workers: [...state.workers, worker] });
+}
+
+function updateWorkerStatus(workerId: string, status: WorkerStatus) {
+  storeApi.set({
+    workers: state.workers.map((w) => (w.id === workerId ? { ...w, status } : w)),
+  });
+}
+
+function setPurposeNarration(missionId: string, text: string) {
+  storeApi.set({
+    purposeNarration: { ...state.purposeNarration, [missionId]: text },
+  });
 }
 
 // ── Selector hook ─────────────────────────────────────────────────────────────
