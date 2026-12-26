@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, HelpCircle, OctagonX, ChevronLeft, ChevronRight, ChevronDown, Minus } from 'lucide-react';
 import type { ApiCtx } from '../api';
-import { resolveIntervention } from '../api';
+import { resolveIntervention, ensureOk } from '../api';
 import type { Intervention } from '../types';
 import { useStore, storeApi } from '../store';
-import { cx } from './ui';
 
 export function InterventionQueue({ ctx }: { ctx: ApiCtx }) {
   const interventions = useStore((s) => s.interventions);
@@ -48,16 +47,21 @@ function Overlay({ ctx, iv, index, count, onPrev, onNext, onMinimize }: {
   onPrev: () => void; onNext: () => void; onMinimize: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [choice, setChoice] = useState<string | null>(null);
+  const [error, setError] = useState('');
   const [text, setText] = useState('');
 
   const resolve = async (body: Omit<Parameters<typeof resolveIntervention>[1], 'sessionId'>) => {
     setBusy(true);
+    setError('');
     const sessionId = iv.taskId || iv.missionId || '';
     try {
-      await resolveIntervention(ctx, { sessionId, ...body });
-      storeApi.dequeueIntervention(iv.key); // optimistic drop
-    } catch { /* stays up; retry */ }
+      // The intervention is only dismissed once the gateway has accepted the resolution:
+      // a 400/503 used to drop it as if the mission had been released.
+      await ensureOk(await resolveIntervention(ctx, { sessionId, ...body }));
+      storeApi.dequeueIntervention(iv.key);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'La passerelle n\'a pas accepté la décision');
+    }
     setBusy(false);
   };
 
@@ -73,6 +77,7 @@ function Overlay({ ctx, iv, index, count, onPrev, onNext, onMinimize }: {
           <span className="relative inline-flex rounded-full h-2 w-2 bg-red-400" />
         </span>
         Action required
+        {error && <span role="alert" className="text-red-200 normal-case tracking-normal font-normal px-2">{error}</span>}
         {count > 1 && <span className="text-red-200/70 font-mono normal-case">· step {index + 1} of {count}</span>}
       </div>
 
@@ -116,7 +121,7 @@ function Overlay({ ctx, iv, index, count, onPrev, onNext, onMinimize }: {
           {(iv.choices ?? []).length > 0 && (
             <div className="flex flex-wrap gap-2 justify-center max-w-md mb-4">
               {iv.choices!.map((c) => (
-                <button key={c} disabled={busy} onClick={() => { setChoice(c); resolve({ approved: true, choice: c }); }}
+                <button key={c} disabled={busy} onClick={() => resolve({ approved: true, choice: c })}
                   className="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-xs font-mono rounded-lg border border-zinc-700">
                   {c}
                 </button>

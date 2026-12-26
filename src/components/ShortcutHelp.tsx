@@ -1,7 +1,7 @@
 import { Modal } from './ui';
 
 const ROWS: [string, string][] = [
-  ['New mission', '⌘ / Ctrl + N'],
+  ['New mission', 'N'],
   ['Command palette', '⌘ / Ctrl + K'],
   ['Show shortcuts', '?'],
   ['Switch tab', '1 – 5'],

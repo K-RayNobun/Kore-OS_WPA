@@ -3,6 +3,7 @@
 // every frame into the store keyed by session_id, and fires onReconnect so REST
 // state can be re-hydrated (the sockets have no replay).
 
+import { emitUnauthorized, verifyToken } from './api';
 import { storeApi } from './store';
 import type { AlertSeverity, Intervention, InterventionType, Mission, TelemetryMetrics } from './types';
 
@@ -13,14 +14,17 @@ interface ManagedSocket {
 }
 
 export class WsManager {
+  private restBaseUrl: string;
   private baseUrl: string;
   private token: string;
   private onReconnect: () => void;
+  private verifyingToken = false;
   private mounted = true;
   private cog: ManagedSocket = { ws: null, retries: 0, timer: null };
   private iv: ManagedSocket = { ws: null, retries: 0, timer: null };
 
   constructor(baseUrl: string, token: string, onReconnect: () => void) {
+    this.restBaseUrl = baseUrl;
     this.baseUrl = baseUrl.replace(/^http/, 'ws');
     this.token = token;
     this.onReconnect = onReconnect;
@@ -52,15 +56,36 @@ export class WsManager {
     const url = `${this.baseUrl}/api/v1/stream/cognition?token=${encodeURIComponent(this.token)}`;
     const ws = new WebSocket(url);
     this.cog.ws = ws;
+    let opened = false;
 
-    ws.onopen = () => { this.cog.retries = 0; storeApi.setConnection({ cognition: 'live' }); };
+    ws.onopen = () => {
+      opened = true;
+      this.cog.retries = 0;
+      storeApi.setConnection({ cognition: 'live' });
+    };
     ws.onmessage = (e) => this.handleCognition(e.data);
     ws.onerror = () => storeApi.setConnection({ cognition: 'reconnecting' });
-    ws.onclose = () => {
+    ws.onclose = async () => {
+      // A close before any open is the gateway refusing the handshake: a wrong
+      // token would otherwise look like an endless "reconnecting" state.
+      if (!opened && this.cog.retries === 0 && !(await this.tokenStillValid())) return;
       if (!this.mounted) return;
       storeApi.setConnection({ cognition: 'reconnecting' });
       this.backoff(this.cog, () => this.connectCognition());
     };
+  }
+
+  /** Rejected sockets do not expose the HTTP status, so the token is checked over REST. */
+  private async tokenStillValid(): Promise<boolean> {
+    if (this.verifyingToken) return true;
+    this.verifyingToken = true;
+    const valid = await verifyToken({ baseUrl: this.restBaseUrl, token: this.token });
+    this.verifyingToken = false;
+    if (!valid) {
+      this.stop();
+      emitUnauthorized();
+    }
+    return valid;
   }
 
   private connectIntervention() {
@@ -69,8 +94,10 @@ export class WsManager {
     const url = `${this.baseUrl}/api/v1/stream/intervention?token=${encodeURIComponent(this.token)}`;
     const ws = new WebSocket(url);
     this.iv.ws = ws;
+    let opened = false;
 
     ws.onopen = () => {
+      opened = true;
       const wasDown = this.iv.retries > 0;
       this.iv.retries = 0;
       storeApi.setConnection({ intervention: 'live' });
@@ -78,7 +105,8 @@ export class WsManager {
     };
     ws.onmessage = (e) => this.handleIntervention(e.data);
     ws.onerror = () => storeApi.setConnection({ intervention: 'reconnecting' });
-    ws.onclose = () => {
+    ws.onclose = async () => {
+      if (!opened && this.iv.retries === 0 && !(await this.tokenStillValid())) return;
       if (!this.mounted) return;
       storeApi.setConnection({ intervention: 'reconnecting' });
       this.backoff(this.iv, () => this.connectIntervention());
@@ -140,11 +168,11 @@ export class WsManager {
         break;
       }
       case 'artifact_manifest': {
-        const arts = (p.artifacts as { id: string; filename?: string }[]) || [];
-        if (missionId) {
-          for (const a of arts) {
-            storeApi.appendTimeline({ id: `${missionId}-art-${a.id}`, missionId, kind: 'artifact', label: `artifact: ${a.filename ?? a.id}`, t: now });
-          }
+        // The engine announces one artifact per frame (id, mission_id, file_name, …).
+        const id = typeof p.id === 'string' ? p.id : null;
+        const owner = typeof p.mission_id === 'string' ? p.mission_id : missionId;
+        if (id && owner) {
+          storeApi.appendTimeline({ id: `${owner}-art-${id}`, missionId: owner, kind: 'artifact', label: `artifact: ${typeof p.file_name === 'string' ? p.file_name : id}`, t: now });
         }
         break;
       }
@@ -169,27 +197,37 @@ export class WsManager {
         break;
       }
       case 'tool_execution': {
-        if (missionId) storeApi.appendTimeline({ id: `${missionId}-tool-${now}`, missionId, kind: 'tool', label: `tool: ${p.tool ?? '?'}`, detail: p.status as string, t: now });
+        // Contract fields: action (tool name) and status.
+        if (missionId) {
+          storeApi.appendTimeline({ id: `${missionId}-tool-${now}`, missionId, kind: 'tool', label: `tool: ${typeof p.action === 'string' ? p.action : '?'}`, detail: typeof p.status === 'string' ? p.status : undefined, t: now });
+        }
         break;
       }
       case 'alert': {
         this.alert((p.severity as AlertSeverity) || 'info', String(p.message ?? 'alert'), missionId);
         break;
       }
-      case 'telemetry':
       case 'telemetry_heartbeat': {
-        // Backend Phase 6 emits live telemetry frames between the 3s /telemetry polls.
-        // Payload may be a partial slice — fill missing fields so pushTelemetry is safe.
-        const m = (p.metrics ?? p) as Partial<TelemetryMetrics>;
-        const metrics: TelemetryMetrics = {
-          cpu: Number(m.cpu ?? 0),
-          ramUsed: Number(m.ramUsed ?? 0),
-          ramTotal: Number(m.ramTotal ?? 0),
-          inputTokens: Number(m.inputTokens ?? 0),
-          outputTokens: Number(m.outputTokens ?? 0),
-          burnRate: Number(m.burnRate ?? 0),
-          ceilActive: Boolean(m.ceilActive ?? false),
-        };
+        // The engine heartbeat carries cpu, ram (bytes used), the cumulative token
+        // counter and burnRate. It carries no RAM total and no input/output split,
+        // so it refreshes those fields of the last REST sample instead of replacing it.
+        const prev = storeApi.getState().telemetry;
+        const metrics: TelemetryMetrics = prev
+          ? {
+              ...prev,
+              cpu: typeof p.cpu === 'number' ? p.cpu : prev.cpu,
+              ramUsed: typeof p.ram === 'number' ? p.ram : prev.ramUsed,
+              burnRate: typeof p.burnRate === 'number' ? p.burnRate : prev.burnRate,
+            }
+          : {
+              cpu: Number(p.cpu ?? 0),
+              ramUsed: Number(p.ram ?? 0),
+              ramTotal: 0,
+              inputTokens: 0,
+              outputTokens: 0,
+              burnRate: Number(p.burnRate ?? 0),
+              ceilActive: false,
+            };
         storeApi.pushTelemetry(metrics);
         break;
       }

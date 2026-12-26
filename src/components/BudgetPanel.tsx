@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Droplet, Plus } from 'lucide-react';
 import type { ApiCtx } from '../api';
-import { toggleCeiling, refillBudget, reallocateMissionBudget } from '../api';
+import { toggleCeiling, refillBudget } from '../api';
 import { useStore } from '../store';
 import { DEFAULT_POLICY } from '../policy';
 import { formatTokens } from '../format';

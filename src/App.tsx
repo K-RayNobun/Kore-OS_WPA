@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus, Shield, GitBranch, Zap, Clock, User, Ban, Check } from 'lucide-react';
+import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus } from 'lucide-react';
 import {
   getTelemetry, getMissions, getBudgetPool, getSchedules,
-  getTags, getActiveCaptcha, getPolicy, onUnauthorized, type ApiCtx,
+  getTags, getActiveCaptcha, getPolicy, onUnauthorized, replayOfflineQueue,
+  normalizeGatewayUrl, verifyToken, type ApiCtx,
 } from './api';
 import { WsManager } from './ws';
 import { DEFAULT_POLICY } from './policy';
 import { useStore, storeApi } from './store';
-import type { Mission, NavTab, Worker, WorkerRole, WorkerStatus, LaneType } from './types';
+import type { Mission, NavTab } from './types';
 import { LaunchSheet } from './components/LaunchSheet';
 import { FleetBoard } from './components/FleetBoard';
 import { MissionDetail } from './components/MissionDetail';
@@ -18,15 +19,9 @@ import { HealthHeader } from './components/HealthHeader';
 import { InterventionQueue } from './components/InterventionQueue';
 import { AlertCenter } from './components/AlertCenter';
 import { JournalViewer } from './components/JournalViewer';
-import { Modal, BrandMark, Surface, SectionTitle, cx, Separator } from './components/ui';
+import { Modal, BrandMark, Surface, SectionTitle, cx } from './components/ui';
 import { CommandPalette } from './components/CommandPalette';
 import { ShortcutHelp } from './components/ShortcutHelp';
-import { LaneSelector } from './components/LaneSelector';
-import { DashboardWorker } from './components/DashboardWorker';
-import { MissionPurpose } from './components/MissionPurpose';
-import { SystemMonitor } from './components/SystemMonitor';
-import { SkillCatalog } from './components/SkillCatalog';
-import { FluxSeparator } from './components/FluxSeparator';
 import { setRefreshHandler } from './sync';
 
 const NAV: { key: NavTab; label: string; icon: LucideIcon }[] = [
@@ -38,9 +33,11 @@ const NAV: { key: NavTab; label: string; icon: LucideIcon }[] = [
 ];
 
 export default function App() {
-  const [token, setToken] = useState(() => localStorage.getItem('kore_token') || '');
-  const [vpsUrl, setVpsUrl] = useState(() => localStorage.getItem('kore_url') || 'https://vps-ip:3000');
-  const [auth, setAuth] = useState(() => !!(localStorage.getItem('kore_token') && localStorage.getItem('kore_url')));
+  // The token lives in session storage for the tab's lifetime; it reaches local
+  // storage only when the operator ticks "remember this device" at login.
+  const [token, setToken] = useState(() => sessionStorage.getItem('kore_token') || localStorage.getItem('kore_token') || '');
+  const [vpsUrl, setVpsUrl] = useState(() => localStorage.getItem('kore_url') || '');
+  const [auth, setAuth] = useState(() => !!(sessionStorage.getItem('kore_token') || localStorage.getItem('kore_token')) && !!localStorage.getItem('kore_url'));
   const [loginError, setLoginError] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [tab, setTab] = useState<NavTab>('fleet');
@@ -49,7 +46,6 @@ export default function App() {
   const [composing, setComposing] = useState(false);
   const [help, setHelp] = useState(false);
   const [palette, setPalette] = useState(false);
-  const [skillPanel, setSkillPanel] = useState(false);
   const wsRef = useRef<WsManager | null>(null);
 
   const ctx: ApiCtx = { baseUrl: vpsUrl, token };
@@ -57,12 +53,15 @@ export default function App() {
   const disconnect = () => {
     localStorage.removeItem('kore_token');
     localStorage.removeItem('kore_url');
+    localStorage.removeItem('kore_remember');
+    sessionStorage.removeItem('kore_token');
     setToken('');
-    setVpsUrl('https://vps-ip:3000');
+    setVpsUrl('');
     setSelected(null);
     setShowAlerts(false);
     setComposing(false);
     setAuth(false);
+    setLoginError('Session fermée : le jeton a été refusé par la passerelle.');
     wsRef.current?.stop();
     storeApi.reset();
   };
@@ -75,71 +74,12 @@ export default function App() {
     getPolicy(ctx).then((p) => { if (p) storeApi.setPolicy(p); });
     getTags(ctx).then((t) => { if (t.length) storeApi.setTags(t); });
 
-    // Initialiser des workers de démonstration (à remplacer par les vrais depuis le backend)
-    const demoWorkers: Worker[] = [
-      {
-        id: 'w-001',
-        role: 'admin',
-        status: 'RUNNING',
-        lane: 'WINTER',
-        skillIds: ['s-001', 's-003'],
-        missionId: 'm-101',
-        purposeNarration: 'Ce worker supervise l’ensemble de la flotte Kore. Il vérifie que chaque mission respecte les politiques de priorité et alerte en cas de blocage.',
-      },
-      {
-        id: 'w-002',
-        role: 'worker',
-        status: 'QUEUED',
-        lane: 'SUMMER',
-        skillIds: ['s-002'],
-        missionId: null,
-        purposeNarration: null,
-      },
-      {
-        id: 'w-003',
-        role: 'cron',
-        status: 'RUNNING',
-        lane: 'WINTER',
-        skillIds: ['s-004'],
-        missionId: 'm-102',
-        purposeNarration: 'Ce worker cron exécute les tâches planifiées toutes les 10 minutes (sauvegarde, vérification de santé, rotation des logs).',
-      },
-      {
-        id: 'w-004',
-        role: 'researcher',
-        status: 'PAUSED',
-        lane: 'SUMMER',
-        skillIds: ['s-001', 's-005'],
-        missionId: 'm-103',
-        purposeNarration: 'Ce worker effectue des recherches en arrière-plan sur les nouvelles API et prépare des synthèses pour l’admin.',
-      },
-      {
-        id: 'w-005',
-        role: 'supervisor',
-        status: 'IDLE',
-        lane: 'WINTER',
-        skillIds: ['s-003'],
-        missionId: null,
-        purposeNarration: null,
-      },
-    ];
-    storeApi.setWorkers(demoWorkers);
-
-    const demoSkills = [
-      { id: 's-001', name: 'Mission Planning', proficiency: 95, color: 'emerald' as const },
-      { id: 's-002', name: 'Form Filling', proficiency: 80, color: 'cyan' as const },
-      { id: 's-003', name: 'Health Monitoring', proficiency: 90, color: 'amber' as const },
-      { id: 's-004', name: 'Log Rotation', proficiency: 70, color: 'zinc' as const },
-      { id: 's-005', name: 'API Research', proficiency: 60, color: 'indigo' as const },
-    ];
-    storeApi.setSkills(demoSkills);
-
-    // Narration de finalité pour certaines missions
-    storeApi.setPurposeNarration('m-101', 'Garantir que la communication Hermes → Kore reste traçable et sans perte de message.');
-    storeApi.setPurposeNarration('m-102', 'Maintenir la santé du système VPS (RAM, CPU, swap) via des vérifications périodiques.');
-    storeApi.setPurposeNarration('m-103', 'Documenter les changements d’interface Hermes pour les adopter sans interrompre le service Telegram.');
-
+    let replaying = false;
     const refresh = async () => {
+      if (navigator.onLine && storeApi.getState().pendingSync > 0 && !replaying) {
+        replaying = true;
+        try { await replayOfflineQueue(ctx); } finally { replaying = false; }
+      }
       const tel = await getTelemetry(ctx); if (tel) storeApi.pushTelemetry(tel);
       const ms = await getMissions(ctx); if (ms.length) storeApi.upsertMissions(ms);
       const b = await getBudgetPool(ctx); if (b) storeApi.setBudget(b);
@@ -150,23 +90,14 @@ export default function App() {
     refresh();
     setRefreshHandler(refresh);
     const id = setInterval(refresh, 3000);
+    window.addEventListener('online', refresh);
 
     const ws = new WsManager(vpsUrl, token, refresh);
     ws.start();
     wsRef.current = ws;
 
-    return () => { clearInterval(id); ws.stop(); setRefreshHandler(() => {}); };
+    return () => { clearInterval(id); window.removeEventListener('online', refresh); ws.stop(); setRefreshHandler(() => {}); };
   }, [auth, vpsUrl, token]);
-
-  // Reflect the service worker's offline queue depth into the store.
-  useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
-      const d = e.data;
-      if (d && d.type === 'sync_status' && typeof d.pending === 'number') storeApi.setPendingSync(d.pending);
-    };
-    navigator.serviceWorker?.addEventListener('message', onMsg);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMsg);
-  }, []);
 
   // Global keyboard layer: palette, help, tab switching, fleet list nav, Esc.
   useEffect(() => {
@@ -176,15 +107,8 @@ export default function App() {
       const mod = e.metaKey || e.ctrlKey;
 
       if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); setPalette((p) => !p); return; }
-      if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); if (auth) setComposing(true); return; }
-
-      // Lane toggle: '1' = WINTER, '2' = SUMMER
-      if (!typing && !mod) {
-        if (e.key === '1') { e.preventDefault(); storeApi.setLane('WINTER'); return; }
-        if (e.key === '2') { e.preventDefault(); storeApi.setLane('SUMMER'); return; }
-        // Skill catalog toggle: 's'
-        if (e.key.toLowerCase() === 's') { e.preventDefault(); setSkillPanel((p) => !p); return; }
-      }
+      // Browsers reserve Ctrl/Cmd+N for a new window: the unmodified key opens the composer.
+      if (!typing && !mod && e.key.toLowerCase() === 'n') { e.preventDefault(); if (auth) setComposing(true); return; }
 
       if (e.key === 'Escape') {
         if (composing) { setComposing(false); return; }
@@ -245,19 +169,19 @@ export default function App() {
           <main className="flex-1 overflow-y-auto min-h-0">
             {tab === 'fleet' && (
               <div className="space-y-3">
-                <FleetToolbar onNew={() => setComposing(true)} onOpen={setSelected} />
+                <FleetToolbar onNew={() => setComposing(true)} />
                 <FleetBoard onOpen={setSelected} />
               </div>
             )}
             {tab === 'monitor' && (
               <div className="space-y-3">
-                <MonitorTab ctx={ctx} />
+                <MonitorTab />
                 <JournalViewer ctx={ctx} />
               </div>
             )}
             {tab === 'schedules' && <SchedulesPanel ctx={ctx} />}
             {tab === 'budget' && <BudgetPanel ctx={ctx} />}
-            {tab === 'settings' && <SettingsTab ctx={ctx} url={vpsUrl} onDisconnect={disconnect} />}
+            {tab === 'settings' && <SettingsTab url={vpsUrl} onDisconnect={disconnect} />}
           </main>
 
           <BottomNav tab={tab} setTab={setTab} className="md:hidden" />
@@ -334,7 +258,7 @@ function BottomNav({ tab, setTab, className }: { tab: NavTab; setTab: (t: NavTab
   );
 }
 
-function FleetToolbar({ onNew, onOpen }: { onNew: () => void; onOpen: (m: Mission) => void }) {
+function FleetToolbar({ onNew }: { onNew: () => void }) {
   const missions = useStore((s) => s.missions);
   const list = Object.values(missions);
   const count = list.length;
@@ -356,7 +280,7 @@ function FleetToolbar({ onNew, onOpen }: { onNew: () => void; onOpen: (m: Missio
   );
 }
 
-function MonitorTab({ ctx }: { ctx: ApiCtx }) {
+function MonitorTab() {
   const global = useStore((s) => s.cognition['global'] ?? []);
   const telemetry = useStore((s) => s.telemetry);
   const history = useStore((s) => s.telemetryHistory);
@@ -431,7 +355,7 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
   );
 }
 
-function SettingsTab({ ctx, url, onDisconnect }: { ctx: ApiCtx; url: string; onDisconnect: () => void }) {
+function SettingsTab({ url, onDisconnect }: { url: string; onDisconnect: () => void }) {
   const conn = useStore((s) => s.connection);
   const policy = useStore((s) => s.policy);
   return (
@@ -448,7 +372,7 @@ function SettingsTab({ ctx, url, onDisconnect }: { ctx: ApiCtx; url: string; onD
       </Surface>
       <Surface className="p-3">
         <SectionTitle>Security</SectionTitle>
-        <div className="text-[10px] text-zinc-400 leading-relaxed">Token stored in local storage. Re-auth on a gateway 401 is automatic. On a shared device, enable a device passcode.</div>
+        <div className="text-[10px] text-zinc-400 leading-relaxed">The token is kept for this tab only (session storage) unless "Remember this device" was ticked at login. A gateway 401 or a refused live stream signs you out automatically. Offline commands are parked on this device and replayed with their idempotency key.</div>
       </Surface>
       <button onClick={onDisconnect} className="w-full flex items-center justify-center gap-1.5 bg-zinc-900 hover:bg-red-950/50 text-zinc-400 hover:text-red-400 border border-zinc-800 rounded-lg py-2.5 text-[11px] font-semibold uppercase tracking-wide transition select-none">
         <LogOut size={14} /> Disconnect
@@ -461,20 +385,48 @@ function Login({ token, setToken, vpsUrl, setVpsUrl, error, setError, verifying,
   token: string; setToken: (v: string) => void; vpsUrl: string; setVpsUrl: (v: string) => void;
   error: string; setError: (v: string) => void; verifying: boolean; setVerifying: (v: boolean) => void; onAuth: () => void;
 }) {
+  const [remember, setRemember] = useState(() => localStorage.getItem('kore_remember') === '1');
+
   const handle = async () => {
-    setVerifying(true);
     setError('');
+    let baseUrl: string;
     try {
-      if (!vpsUrl || !token) { setError('Les deux champs doivent être remplis'); return; }
-      localStorage.setItem('kore_token', token);
-      localStorage.setItem('kore_url', vpsUrl);
+      baseUrl = normalizeGatewayUrl(vpsUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Adresse de passerelle invalide');
+      return;
+    }
+    const cleanToken = token.trim();
+    if (!cleanToken) { setError('Le jeton d\'accès est requis'); return; }
+
+    setVerifying(true);
+    try {
+      // Nothing is stored before the gateway has accepted the address + token pair.
+      if (!(await verifyToken({ baseUrl, token: cleanToken }))) {
+        setError('La passerelle a refusé ce jeton, ou elle ne répond pas à cette adresse');
+        return;
+      }
+      sessionStorage.setItem('kore_token', cleanToken);
+      if (remember) localStorage.setItem('kore_token', cleanToken);
+      else localStorage.removeItem('kore_token');
+      localStorage.setItem('kore_url', baseUrl);
+      localStorage.setItem('kore_remember', remember ? '1' : '0');
+      setToken(cleanToken);
+      setVpsUrl(baseUrl);
       onAuth();
-    } catch { setError('Erreur de connexion'); }
-    setVerifying(false);
+    } catch {
+      setError('Passerelle injoignable : vérifiez l\'adresse');
+    } finally {
+      setVerifying(false);
+    }
   };
+
   return (
     <div className="h-[100dvh] bg-black text-zinc-200 flex flex-col items-center justify-center p-6">
-      <div className="w-full max-w-sm space-y-5 bg-zinc-950 p-6 border border-zinc-900 rounded-2xl">
+      <form
+        onSubmit={(e) => { e.preventDefault(); if (!verifying) handle(); }}
+        className="w-full max-w-sm space-y-5 bg-zinc-950 p-6 border border-zinc-900 rounded-2xl"
+      >
         <div className="flex flex-col items-center gap-2">
           <BrandMark size={40} />
           <h1 className="text-sm font-bold tracking-widest uppercase text-zinc-200">Kore Control Center</h1>
@@ -482,25 +434,45 @@ function Login({ token, setToken, vpsUrl, setVpsUrl, error, setError, verifying,
         </div>
         <div className="space-y-3">
           <div>
-            <label className="block text-[10px] font-mono text-zinc-500 mb-1">VPS Gateway Endpoint</label>
+            <label htmlFor="kore-gateway" className="block text-[10px] font-mono text-zinc-500 mb-1">VPS Gateway Endpoint</label>
             <div className="relative">
               <Globe className="absolute left-3 top-2.5 text-zinc-600" size={14} />
-              <input type="text" value={vpsUrl} onChange={(e) => setVpsUrl(e.target.value)} className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-xs font-mono focus:outline-none focus:border-emerald-700" />
+              <input
+                id="kore-gateway"
+                type="text"
+                inputMode="url"
+                autoComplete="url"
+                placeholder="https://kore.example.com:3000"
+                value={vpsUrl}
+                onChange={(e) => setVpsUrl(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-xs font-mono focus:outline-none focus:border-emerald-700"
+              />
             </div>
           </div>
           <div>
-            <label className="block text-[10px] font-mono text-zinc-500 mb-1">Core Auth Token</label>
+            <label htmlFor="kore-token" className="block text-[10px] font-mono text-zinc-500 mb-1">Core Auth Token</label>
             <div className="relative">
               <Key className="absolute left-3 top-2.5 text-zinc-600" size={14} />
-              <input type="password" value={token} onChange={(e) => setToken(e.target.value)} className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-xs font-mono focus:outline-none focus:border-emerald-700" />
+              <input
+                id="kore-token"
+                type="password"
+                autoComplete="current-password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg pl-9 pr-3 py-2 text-xs font-mono focus:outline-none focus:border-emerald-700"
+              />
             </div>
           </div>
+          <label className="flex items-center gap-2 text-[10px] text-zinc-400 cursor-pointer select-none">
+            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="accent-emerald-600" />
+            Remember this device (keeps the token in local storage)
+          </label>
         </div>
-        {error && <div className="text-[10px] text-red-400 font-mono text-center">{error}</div>}
-        <button onClick={handle} disabled={verifying} className="w-full bg-zinc-100 text-black py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition hover:bg-white disabled:opacity-50 flex items-center justify-center gap-1.5 select-none">
-          <ShieldCheck size={14} /> {verifying ? 'Linking…' : 'Link Core'}
+        {error && <div role="alert" className="text-[10px] text-red-400 font-mono text-center">{error}</div>}
+        <button type="submit" disabled={verifying} className="w-full bg-zinc-100 text-black py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition hover:bg-white disabled:opacity-50 flex items-center justify-center gap-1.5 select-none">
+          <ShieldCheck size={14} /> {verifying ? 'Checking…' : 'Link Core'}
         </button>
-      </div>
+      </form>
     </div>
   );
 }

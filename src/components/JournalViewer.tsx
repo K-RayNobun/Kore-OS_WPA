@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Activity, BookOpen, Paperclip } from 'lucide-react';
 import { getDecisions, getProcesses, type ApiCtx } from '../api';
 import type { DecisionRecord, ProcessRecord, ArtifactRecord } from '../types';
-import { Surface, SectionTitle, EmptyState } from './ui';
+import { Surface, EmptyState } from './ui';
 
 export function JournalViewer({ ctx, missionId, artifacts = [] }: { ctx: ApiCtx; missionId?: string; artifacts?: ArtifactRecord[] }) {
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);

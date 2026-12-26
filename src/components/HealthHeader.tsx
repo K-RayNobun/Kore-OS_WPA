@@ -44,7 +44,6 @@ export function HealthHeader({ onAlerts }: { onAlerts: () => void }) {
 
   const cpu = history.map((h) => h.cpu);
   const ram = history.map((h) => h.ramPct);
-  const tok = history.map((h) => h.tokens);
 
   const unread = alerts.filter((a) => !a.read).length;
   const running = Object.values(missions).filter((m) => m.status === 'RUNNING').length;

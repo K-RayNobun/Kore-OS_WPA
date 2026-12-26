@@ -1,22 +1,26 @@
 import { useState } from 'react';
 import { CalendarClock, Plus, Trash2, Power, AlertTriangle } from 'lucide-react';
 import type { ApiCtx } from '../api';
-import { getSchedules, createSchedule, updateSchedule, deleteSchedule } from '../api';
+import { getSchedules, createSchedule, updateSchedule, deleteSchedule, ensureOk } from '../api';
 import type { Schedule, RecurrenceKind, DurationClass } from '../types';
-import { useStore } from '../store';
+import { useStore, storeApi } from '../store';
 import { relativeToIso } from '../format';
 import { Surface, SectionTitle, EmptyState, Pill, cx } from './ui';
 
+// Values written by the engine's scheduler after each due check.
 function StatusPill({ s }: { s?: string }) {
-  if (s === 'SKIPPED') return <Pill tone="amber"><AlertTriangle size={9} />skipped</Pill>;
-  if (s === 'SUCCESS') return <Pill tone="cyan">ok</Pill>;
-  if (s === 'FAILED') return <Pill tone="red">failed</Pill>;
-  return null;
+  if (!s) return null;
+  if (s === 'QUEUED') return <Pill tone="cyan">queued</Pill>;
+  if (s === 'FAILED' || s === 'INVALID_SCHEDULE') return <Pill tone="red"><AlertTriangle size={9} />{s === 'FAILED' ? 'failed' : 'invalid'}</Pill>;
+  if (s.startsWith('SKIPPED')) return <Pill tone="amber"><AlertTriangle size={9} />{s === 'SKIPPED_NO_PROMPT' ? 'no prompt' : 'no budget'}</Pill>;
+  return <Pill tone="zinc">{s.toLowerCase()}</Pill>;
 }
 
 export function SchedulesPanel({ ctx }: { ctx: ApiCtx }) {
   const schedules = useStore((s) => s.schedules);
   const [creating, setCreating] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const [form, setForm] = useState<{ name: string; prompt: string; kind: RecurrenceKind; intervalMinutes: number; cron: string; duration: DurationClass; urgency: number; importance: number; tags: string }>({
     name: '', prompt: '', kind: 'interval', intervalMinutes: 1440, cron: '0 6 * * *', duration: 'normal', urgency: 2, importance: 2, tags: '',
   });
@@ -28,12 +32,27 @@ export function SchedulesPanel({ ctx }: { ctx: ApiCtx }) {
       tags: form.tags ? form.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
       recurrence: form.kind === 'none' ? { kind: 'none' } : form.kind === 'cron' ? { kind: 'cron', cron: form.cron } : { kind: 'interval', intervalMinutes: form.intervalMinutes },
     };
+    setSaving(true);
     try {
-      await createSchedule(ctx, { name: form.name.trim(), prompt: form.prompt.trim(), cronExpr: form.kind === 'cron' ? form.cron : undefined, intervalMinutes: form.kind === 'interval' ? form.intervalMinutes : undefined, enabled: true, attributes: attrs });
+      // The list is reloaded only after the gateway has accepted the schedule; a refusal is shown.
+      await ensureOk(await createSchedule(ctx, { name: form.name.trim(), prompt: form.prompt.trim(), cronExpr: form.kind === 'cron' ? form.cron : undefined, intervalMinutes: form.kind === 'interval' ? form.intervalMinutes : undefined, enabled: true, attributes: attrs }));
+      storeApi.setSchedules(await getSchedules(ctx));
       setCreating(false);
+      setError('');
       setForm({ name: '', prompt: '', kind: 'interval', intervalMinutes: 1440, cron: '0 6 * * *', duration: 'normal', urgency: 2, importance: 2, tags: '' });
-      getSchedules(ctx);
-    } catch { /* surfaced via alerts */ }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Planning non créé');
+    }
+    setSaving(false);
+  };
+
+  const change = async (run: () => Promise<Response>) => {
+    try {
+      await ensureOk(await run());
+      storeApi.setSchedules(await getSchedules(ctx));
+    } catch (err) {
+      storeApi.pushAlert({ id: `${Date.now()}-schedule`, severity: 'warning', message: err instanceof Error ? err.message : 'Modification du planning refusée', t: Date.now() });
+    }
   };
 
   return (
@@ -74,7 +93,8 @@ export function SchedulesPanel({ ctx }: { ctx: ApiCtx }) {
             <option value="long">Long</option>
           </select>
           <input value={form.tags} onChange={(e) => setForm({ ...form, tags: e.target.value })} placeholder="tags (comma sep)" className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-2 text-[11px] text-zinc-200 focus:outline-none focus:border-zinc-700" />
-          <button onClick={submit} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-lg text-[10px] font-bold uppercase">Create schedule</button>
+          {error && <div role="alert" className="text-[10px] text-red-400 font-mono">{error}</div>}
+          <button onClick={submit} disabled={saving} className="w-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white py-2.5 rounded-lg text-[10px] font-bold uppercase">{saving ? 'Saving…' : 'Create schedule'}</button>
         </Surface>
       )}
 
@@ -91,13 +111,13 @@ export function SchedulesPanel({ ctx }: { ctx: ApiCtx }) {
             </div>
             <StatusPill s={s.lastStatus} />
             <button
-              onClick={() => updateSchedule(ctx, s.id, { enabled: !s.enabled }).catch(() => {})}
+              onClick={() => change(() => updateSchedule(ctx, s.id, { enabled: !s.enabled }))}
               className={cx('p-1.5 rounded-lg transition', s.enabled ? 'text-emerald-400 bg-emerald-950 hover:bg-emerald-900' : 'text-zinc-600 bg-zinc-900 hover:bg-zinc-800')}
               title={s.enabled ? 'Enabled' : 'Disabled'}
             >
               <Power size={13} />
             </button>
-            <button onClick={() => deleteSchedule(ctx, s.id).catch(() => {})} className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-red-950/40">
+            <button onClick={() => change(() => deleteSchedule(ctx, s.id))} className="p-1.5 rounded-lg text-zinc-600 hover:text-red-400 hover:bg-red-950/40">
               <Trash2 size={13} />
             </button>
           </div>

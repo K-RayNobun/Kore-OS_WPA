@@ -3,12 +3,11 @@
 // Normalized fleet state keyed by missionId; every stream routes in here.
 
 import { useRef, useSyncExternalStore } from 'react';
-import { emitUnauthorized } from './api';
+import { emitUnauthorized } from './events';
 import type {
   Mission, TelemetryMetrics, TelemetrySample, BudgetPool, Schedule,
   Intervention, AlertEntry, CognitionEntry, TimelineEntry, SocketStatus,
-  GatewayHealth, PolicyConfig, LaneType, Worker, Skill, MissionPurpose,
-  WorkerStatus,
+  GatewayHealth, PolicyConfig,
 } from './types';
 
 export interface AppState {
@@ -17,7 +16,6 @@ export interface AppState {
     intervention: SocketStatus;
     gateway: GatewayHealth;
   };
-  lane: LaneType;
   missions: Record<string, Mission>;
   cognition: Record<string, CognitionEntry[]>;   // by missionId ('global' fallback)
   timeline: Record<string, TimelineEntry[]>;      // by missionId
@@ -31,11 +29,7 @@ export interface AppState {
   tags: string[];
   fleetOrder: string[];                            // ordered mission ids for keyboard nav
   focusedMissionId: string | null;
-  pendingSync: number;                             // offline mutations queued in the SW
-  // ── Lane / worker / skill extensions (SUMMER lane) ─────────────────────────
-  workers: Worker[];
-  skills: Skill[];
-  purposeNarration: Record<string, string>;        // missionId -> narrative text
+  pendingSync: number;                             // writes parked by the API client while offline
 }
 
 const COGNITION_CAP = 500;
@@ -46,7 +40,6 @@ const ALERT_CAP = 100;
 function initialState(): AppState {
   return {
     connection: { cognition: 'closed', intervention: 'closed', gateway: 'down' },
-    lane: 'WINTER',
     missions: {},
     cognition: {},
     timeline: {},
@@ -61,10 +54,6 @@ function initialState(): AppState {
     fleetOrder: [],
     focusedMissionId: null,
     pendingSync: 0,
-    // ── Lane / worker / skill extensions (SUMMER lane) ─────────────────────────
-    workers: [],
-    skills: [],
-    purposeNarration: {},
   };
 }
 
@@ -94,8 +83,6 @@ const storeApi = {
   pushTelemetry, setBudget, setSchedules, setPolicy, setTags,
   enqueueIntervention, dequeueIntervention, pushAlert, markAlertsRead,
   setFleetOrder, setFocusedMission, setPendingSync,
-  // ── Lane / worker / skill mutators ───────────────────────────────────────
-  setLane, setWorkers, setSkills, addWorker, updateWorkerStatus, setPurposeNarration,
 };
 
 // ── Mutators ────────────────────────────────────────────────────────────────
@@ -122,8 +109,12 @@ function appendCognition(missionId: string, entry: CognitionEntry) {
   const key = missionId || 'global';
   const list = state.cognition[key] ?? [];
   const next = [...list, entry].slice(-COGNITION_CAP);
-  storeApi.set({ cognition: { ...state.cognition, [key]: next } });
-  if (state.missions[key]) patchMission(key, { lastCognition: entry.intent });
+  const mission = state.missions[key];
+  // One store update: appending and marking the mission used to notify subscribers twice.
+  storeApi.set({
+    cognition: { ...state.cognition, [key]: next },
+    ...(mission ? { missions: { ...state.missions, [key]: { ...mission, lastCognition: entry.intent } } } : {}),
+  });
 }
 
 function appendTimeline(entry: TimelineEntry) {
@@ -134,8 +125,13 @@ function appendTimeline(entry: TimelineEntry) {
 
 function pushTelemetry(m: TelemetryMetrics) {
   const ramPct = m.ramTotal > 0 ? Math.round((m.ramUsed / m.ramTotal) * 100) : 0;
-  const sample: TelemetrySample = { t: Date.now(), cpu: m.cpu, ramPct, tokens: m.inputTokens + m.outputTokens };
-  const history = [...state.telemetryHistory, sample].slice(-TELEMETRY_CAP);
+  const previous = state.telemetryHistory[state.telemetryHistory.length - 1];
+  // Heartbeats arrive about once a second: keep one sample per 3 s window so the
+  // charts keep the same time scale as the REST poll they replace between ticks.
+  const lastT = previous ? previous.t : 0;
+  const history = Date.now() - lastT < 3000 && previous
+    ? [...state.telemetryHistory.slice(0, -1), { ...previous, cpu: m.cpu, ramPct, tokens: m.inputTokens + m.outputTokens }]
+    : [...state.telemetryHistory, { t: Date.now(), cpu: m.cpu, ramPct, tokens: m.inputTokens + m.outputTokens }].slice(-TELEMETRY_CAP);
   storeApi.set({ telemetry: m, telemetryHistory: history, connection: { ...state.connection, gateway: 'ok' } });
 }
 
@@ -186,36 +182,6 @@ function setPendingSync(n: number) {
   storeApi.set({ pendingSync: n });
 }
 
-// ── Lane / worker / skill mutators (SUMMER lane) ───────────────────────────
-
-function setLane(lane: LaneType) {
-  storeApi.set({ lane });
-}
-
-function setWorkers(workers: Worker[]) {
-  storeApi.set({ workers });
-}
-
-function setSkills(skills: Skill[]) {
-  storeApi.set({ skills });
-}
-
-function addWorker(worker: Worker) {
-  storeApi.set({ workers: [...state.workers, worker] });
-}
-
-function updateWorkerStatus(workerId: string, status: WorkerStatus) {
-  storeApi.set({
-    workers: state.workers.map((w) => (w.id === workerId ? { ...w, status } : w)),
-  });
-}
-
-function setPurposeNarration(missionId: string, text: string) {
-  storeApi.set({
-    purposeNarration: { ...state.purposeNarration, [missionId]: text },
-  });
-}
-
 // ── Selector hook ─────────────────────────────────────────────────────────────
 
 function useStore<T>(selector: (s: AppState) => T, isEqual: (a: T, b: T) => boolean = Object.is): T {
@@ -228,8 +194,6 @@ function useStore<T>(selector: (s: AppState) => T, isEqual: (a: T, b: T) => bool
   };
   return useSyncExternalStore(storeApi.subscribe, getSnapshot, getSnapshot);
 }
-
-const shallowArrayEqual = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 export {
   storeApi, useStore,

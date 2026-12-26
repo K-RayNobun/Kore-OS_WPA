@@ -72,7 +72,7 @@ export function LaunchSheet({ ctx, onLaunched, onClose, embedded }: { ctx: ApiCt
     setError('');
     try {
       const res = await startMission(ctx, prompt.trim(), { ...attrs, budgetCap: budget }, undefined, resumeFrom.trim() || undefined);
-      if (res.status === 'queued' && res.mission_id) {
+      if ((res.status === 'queued' || res.status === 'resuming') && res.mission_id) {
         setPrompt('');
         setAttrs(defaultAttributes());
         setResumeFrom('');
@@ -81,8 +81,9 @@ export function LaunchSheet({ ctx, onLaunched, onClose, embedded }: { ctx: ApiCt
       } else {
         setError(res.message || 'Failed to start mission');
       }
-    } catch {
-      setError('Cannot reach gateway');
+    } catch (err) {
+      // The gateway's own refusal (invalid prompt, engine unavailable…) is more useful than a generic message.
+      setError(err instanceof Error ? err.message : 'Cannot reach gateway');
     }
     setLoading(false);
   };

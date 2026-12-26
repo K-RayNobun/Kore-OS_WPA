@@ -4,7 +4,7 @@ import { X, Pause, Play, Ban, Zap, OctagonX, ChevronUp, ChevronDown, GitCommitVe
 import type { ApiCtx } from '../api';
 import {
   pauseMission, resumeMission, cancelMission, interruptMission, setMissionPriority,
-  getMissionArtifacts, artifactDownloadUrl,
+  getMissionArtifacts, downloadArtifact,
 } from '../api';
 import type { Mission, ArtifactRecord, TimelineEntry, CognitionEntry } from '../types';
 import { useStore } from '../store';
@@ -176,16 +176,36 @@ function TimelineList({ entries }: { entries: TimelineEntry[] }) {
   );
 }
 
+// The download route requires the core token, so a plain link would only get a 401:
+// the file is fetched with the authenticated client and saved through an object URL.
+function ArtifactRow({ ctx, artifact }: { ctx: ApiCtx; artifact: ArtifactRecord }) {
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    setError(null);
+    try {
+      await downloadArtifact(ctx, artifact);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Download failed');
+    }
+  };
+
+  return (
+    <button onClick={save} className="w-full flex items-center justify-between p-2.5 bg-zinc-900/40 border border-zinc-800 rounded-lg text-[11px] hover:border-zinc-700 text-left">
+      <span className="min-w-0 flex-1">
+        <span className="block text-zinc-200 font-mono truncate">{artifact.filename}</span>
+        {error && <span className="block text-red-400 text-[9px] font-mono">{error}</span>}
+      </span>
+      <span className="text-zinc-600 text-[9px] shrink-0 ml-2">{artifact.mimeType}</span>
+    </button>
+  );
+}
+
 function ArtifactList({ ctx, artifacts }: { ctx: ApiCtx; artifacts: ArtifactRecord[] }) {
   if (artifacts.length === 0) return <EmptyState title="No artifacts yet." />;
   return (
     <div className="space-y-1.5">
-      {artifacts.map((a) => (
-        <a key={a.id} href={artifactDownloadUrl(ctx, a)} download={a.filename} className="flex items-center justify-between p-2.5 bg-zinc-900/40 border border-zinc-800 rounded-lg text-[11px] hover:border-zinc-700">
-          <span className="text-zinc-200 font-mono truncate">{a.filename}</span>
-          <span className="text-zinc-600 text-[9px] shrink-0 ml-2">{a.mimeType}</span>
-        </a>
-      ))}
+      {artifacts.map((a) => <ArtifactRow key={a.id} ctx={ctx} artifact={a} />)}
     </div>
   );
 }
