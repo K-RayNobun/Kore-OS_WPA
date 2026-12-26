@@ -230,5 +230,26 @@ export interface IpcFrameEnvelope {
 }
 
 // ── Navigation ──────────────────────────────────────────────────────────────
-export type NavTab = 'fleet' | 'monitor' | 'schedules' | 'budget' | 'settings';
+export type NavTab = 'fleet' | 'monitor' | 'agents' | 'schedules' | 'budget' | 'settings';
+
+// ── Agent fleet (managed harnesses) ─────────────────────────────────────────
+export interface HarnessRecord {
+  id: string;
+  name: string;
+  kind: string;
+  endpoint: string | null;
+  capabilities: string[];
+  skills: string[];
+  status: 'ACTIVE' | 'IDLE' | 'BUSY' | 'OFFLINE' | 'DEAD';
+  current_mission_id: string | null;
+  last_heartbeat_at: string | null;
+  registered_at: string;
+}
+
+export interface SkillRecord {
+  id: string;
+  name: string;
+  description: string;
+  capabilities: string[];
+}
 

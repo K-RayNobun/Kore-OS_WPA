@@ -7,7 +7,7 @@ import { emitUnauthorized } from './events';
 import type {
   Mission, TelemetryMetrics, TelemetrySample, BudgetPool, Schedule,
   Intervention, AlertEntry, CognitionEntry, TimelineEntry, SocketStatus,
-  GatewayHealth, PolicyConfig,
+  GatewayHealth, PolicyConfig, HarnessRecord, SkillRecord,
 } from './types';
 
 export interface AppState {
@@ -30,6 +30,8 @@ export interface AppState {
   fleetOrder: string[];                            // ordered mission ids for keyboard nav
   focusedMissionId: string | null;
   pendingSync: number;                             // writes parked by the API client while offline
+  harnesses: HarnessRecord[];                     // managed agent fleet (Agents tab)
+  skills: SkillRecord[];                           // skill library granted to agents
 }
 
 const COGNITION_CAP = 500;
@@ -54,6 +56,8 @@ function initialState(): AppState {
     fleetOrder: [],
     focusedMissionId: null,
     pendingSync: 0,
+    harnesses: [],
+    skills: [],
   };
 }
 
@@ -83,9 +87,18 @@ const storeApi = {
   pushTelemetry, setBudget, setSchedules, setPolicy, setTags,
   enqueueIntervention, dequeueIntervention, pushAlert, markAlertsRead,
   setFleetOrder, setFocusedMission, setPendingSync,
+  setHarnesses, setSkills,
 };
 
 // ── Mutators ────────────────────────────────────────────────────────────────
+
+function setHarnesses(harnesses: HarnessRecord[]) {
+  storeApi.set({ harnesses });
+}
+
+function setSkills(skills: SkillRecord[]) {
+  storeApi.set({ skills });
+}
 
 function setConnection(patch: Partial<AppState['connection']>) {
   storeApi.set({ connection: { ...state.connection, ...patch } });

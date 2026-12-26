@@ -159,6 +159,23 @@ export class WsManager {
     const now = Date.now();
 
     switch (frame.type) {
+      case 'fleet_update': {
+        // Fleet snapshot from the 24/7 supervisor: agents + skill library.
+        const hs = p.harnesses as import('./types').HarnessRecord[] | undefined;
+        const sk = p.skills as import('./types').SkillRecord[] | undefined;
+        if (Array.isArray(hs)) storeApi.setHarnesses(hs);
+        if (Array.isArray(sk)) storeApi.setSkills(sk);
+        break;
+      }
+      case 'harness_event': {
+        // Live lifecycle event (offline, dead, assigned…): surface as an alert.
+        const name = p.harness_name ? String(p.harness_name) : String(p.harness_id ?? 'agent');
+        const evt = String(p.event ?? 'update');
+        const detail = p.detail ? ` — ${String(p.detail)}` : '';
+        const tone = evt === 'offline' || evt === 'dead' ? 'warning' : 'info';
+        this.alert(tone, `Agent ${name} : ${evt}${detail}`);
+        break;
+      }
       case 'state_change': {
         const st = p.state as Mission['status'];
         if (missionId) {

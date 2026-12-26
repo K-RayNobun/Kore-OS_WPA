@@ -11,6 +11,7 @@ import type {
   TelemetryMetrics, Mission, MissionStartResponse, MissionAttributes,
   BudgetPool, Schedule, ArtifactRecord, DecisionRecord, ProcessRecord,
   CheckpointRecord, InterruptionRecord, PolicyConfig, ResolveInterventionRequest,
+  HarnessRecord, SkillRecord,
 } from './types';
 import { recordOk } from './sync';
 
@@ -377,4 +378,31 @@ export function getPolicy(ctx: ApiCtx): Promise<PolicyConfig | null> {
 
 export function getTags(ctx: ApiCtx): Promise<string[]> {
   return getJson<string[]>(ctx, '/api/v1/tags', []);
+}
+
+// ── Agent fleet (managed harnesses) ─────────────────────────────────────────
+export function getHarnesses(ctx: ApiCtx): Promise<HarnessRecord[]> {
+  return getJson<{ harnesses: HarnessRecord[] }>(ctx, '/api/v1/fleet/harnesses', { harnesses: [] })
+    .then((d) => (Array.isArray(d?.harnesses) ? d.harnesses : []));
+}
+
+export function registerHarness(ctx: ApiCtx, input: { name: string; kind?: string; endpoint?: string; capabilities?: string[] }): Promise<Response> {
+  return apiFetch(ctx, '/api/v1/fleet/harnesses', { method: 'POST', body: input });
+}
+
+export function harnessHeartbeat(ctx: ApiCtx, id: string, missionId?: string): Promise<Response> {
+  return apiFetch(ctx, `/api/v1/fleet/harnesses/${encodeURIComponent(id)}/heartbeat`, { method: 'POST', body: missionId ? { mission_id: missionId } : {} });
+}
+
+export function unregisterHarness(ctx: ApiCtx, id: string): Promise<Response> {
+  return apiFetch(ctx, `/api/v1/fleet/harnesses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function getSkills(ctx: ApiCtx): Promise<SkillRecord[]> {
+  return getJson<{ skills: SkillRecord[] }>(ctx, '/api/v1/fleet/skills', { skills: [] })
+    .then((d) => (Array.isArray(d?.skills) ? d.skills : []));
+}
+
+export function sendAgentFeedback(ctx: ApiCtx, input: { harness_id: string; mission_id?: string; rating: 'good' | 'bad'; comment?: string; learned_skill?: string }): Promise<Response> {
+  return apiFetch(ctx, '/api/v1/fleet/feedback', { method: 'POST', body: input });
 }

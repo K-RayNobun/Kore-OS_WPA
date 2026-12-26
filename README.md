@@ -52,3 +52,12 @@ src/store.ts        observable application state
 src/components/     one file per panel
 public/sw.js        service worker (shell caching)
 ```
+
+## Agents tab (managed agent fleet)
+
+The **Agents** tab shows every AI harness the Kore OS administrator manages on
+the VPS: registration, last heartbeat, current mission, capabilities and the
+skills granted to each agent, plus the shared skill library (skills written by
+the operator or learned by agents during missions). New harnesses can be
+registered from the tab, and silent agents turn red (`OFFLINE`) then grey
+(`DEAD`) automatically from the supervisor's live `harness_event` frames.

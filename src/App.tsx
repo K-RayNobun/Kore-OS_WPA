@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus } from 'lucide-react';
+import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus, Radar } from 'lucide-react';
 import {
   getTelemetry, getMissions, getBudgetPool, getSchedules,
   getTags, getActiveCaptcha, getPolicy, onUnauthorized, replayOfflineQueue,
@@ -15,6 +15,7 @@ import { FleetBoard } from './components/FleetBoard';
 import { MissionDetail } from './components/MissionDetail';
 import { BudgetPanel } from './components/BudgetPanel';
 import { SchedulesPanel } from './components/SchedulesPanel';
+import { AgentsTab } from './components/AgentsTab';
 import { HealthHeader } from './components/HealthHeader';
 import { InterventionQueue } from './components/InterventionQueue';
 import { AlertCenter } from './components/AlertCenter';
@@ -28,6 +29,7 @@ import { setRefreshHandler } from './sync';
 const NAV: { key: NavTab; label: string; icon: LucideIcon }[] = [
   { key: 'fleet', label: 'Fleet', icon: LayoutGrid },
   { key: 'monitor', label: 'Monitor', icon: Radio },
+  { key: 'agents', label: 'Agents', icon: Radar },
   { key: 'schedules', label: 'Schedules', icon: CalendarClock },
   { key: 'budget', label: 'Budget', icon: Droplet },
   { key: 'settings', label: 'Settings', icon: Settings },
@@ -126,7 +128,7 @@ export default function App() {
 
       if (e.key === '?') { e.preventDefault(); setHelp((h) => !h); return; }
 
-      if (['1', '2', '3', '4', '5'].includes(e.key)) {
+      if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
         const idx = Number(e.key) - 1;
         if (NAV[idx]) setTab(NAV[idx].key);
         return;
@@ -182,6 +184,7 @@ export default function App() {
                 <JournalViewer ctx={ctx} />
               </div>
             )}
+            {tab === 'agents' && <AgentsTab ctx={ctx} />}
             {tab === 'schedules' && <SchedulesPanel ctx={ctx} />}
             {tab === 'budget' && <BudgetPanel ctx={ctx} />}
             {tab === 'settings' && <SettingsTab url={vpsUrl} onDisconnect={disconnect} />}
