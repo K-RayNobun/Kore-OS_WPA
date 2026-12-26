@@ -22,7 +22,7 @@ export function JournalViewer({ ctx, missionId, artifacts = [] }: { ctx: ApiCtx;
     load();
     const id = setInterval(load, 8000);
     return () => { live = false; clearInterval(id); };
-  }, [ctx.baseUrl, ctx.token, missionId]);
+  }, [ctx, missionId]);
 
   const artifactsFor = (id: string) => artifacts.filter((a) => String(a.taskId) === id);
 

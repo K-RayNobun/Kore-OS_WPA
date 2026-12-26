@@ -5,7 +5,8 @@ import { toggleCeiling, refillBudget } from '../api';
 import { useStore } from '../store';
 import { DEFAULT_POLICY } from '../policy';
 import { formatTokens } from '../format';
-import { Surface, SectionTitle, Stat, EmptyState, cx } from './ui';
+import { Surface, SectionTitle, Stat, EmptyState } from './ui';
+import { cx } from './ui-lib';
 
 function projectExhaustion(remaining: number, burnPerMin?: number): string {
   if (remaining <= 0) return 'exhausted';

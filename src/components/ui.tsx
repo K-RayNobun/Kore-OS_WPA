@@ -8,8 +8,10 @@ import { X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { MissionStatus } from '../types';
 import { Boxes } from 'lucide-react';
+import { cx, STATUS_LABEL, STATUS_TONE } from './ui-lib';
+import type { Tone } from './ui-lib';
 
-export type Tone = 'neutral' | 'emerald' | 'amber' | 'red' | 'cyan' | 'indigo' | 'zinc';
+export type { Tone };
 
 export function BrandMark({ size = 22 }: { size?: number }) {
   return (
@@ -20,10 +22,6 @@ export function BrandMark({ size = 22 }: { size?: number }) {
       <Boxes size={size * 0.6} className="text-black/90" />
     </div>
   );
-}
-
-export function cx(...parts: (string | false | null | undefined)[]): string {
-  return parts.filter(Boolean).join(' ');
 }
 
 const TONE: Record<Tone, string> = {
@@ -135,27 +133,7 @@ export function Modal({
 }
 
 // ── Status badges ──────────────────────────────────────────────────────────
-export const STATUS_TONE: Record<MissionStatus, Tone> = {
-  RUNNING: 'emerald',
-  QUEUED: 'zinc',
-  PAUSED: 'amber',
-  AWAITING_HUMAN: 'red',
-  INTERRUPTED: 'amber',
-  COMPLETED: 'cyan',
-  FAILED: 'red',
-  CHECKPOINTING: 'indigo',
-};
-
-export const STATUS_LABEL: Record<MissionStatus, string> = {
-  RUNNING: 'Running',
-  QUEUED: 'Queued',
-  PAUSED: 'Paused',
-  AWAITING_HUMAN: 'Awaiting',
-  INTERRUPTED: 'Interrupted',
-  COMPLETED: 'Completed',
-  FAILED: 'Failed',
-  CHECKPOINTING: 'Checkpointing',
-};
+// Tone and label maps live in ui-lib.ts (react-refresh/only-export-components).
 
 export function StatusBadge({ status, className }: { status: MissionStatus; className?: string }) {
   return <Pill tone={STATUS_TONE[status] ?? 'zinc'} className={className}>{STATUS_LABEL[status] ?? status}</Pill>;

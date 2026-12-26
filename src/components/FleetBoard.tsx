@@ -4,7 +4,7 @@ import { MissionCard } from './MissionCard';
 import { quadrant } from '../policy';
 import { Filter, ArrowDownWideNarrow } from 'lucide-react';
 import { useStore, storeApi } from '../store';
-import { STATUS_LABEL, cx } from './ui';
+import { STATUS_LABEL, cx } from './ui-lib';
 
 type SortKey = 'priority' | 'status' | 'recent';
 type StatusFilter = MissionStatus | 'ALL';

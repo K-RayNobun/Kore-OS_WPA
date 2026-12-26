@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { ShieldCheck, HelpCircle, OctagonX, ChevronLeft, ChevronRight, ChevronDown, Minus } from 'lucide-react';
 import type { ApiCtx } from '../api';
 import { resolveIntervention, ensureOk } from '../api';
@@ -12,8 +12,8 @@ export function InterventionQueue({ ctx }: { ctx: ApiCtx }) {
 
   const safeIdx = Math.min(idx, Math.max(0, interventions.length - 1));
   const current = interventions[safeIdx];
-
-  useEffect(() => { if (idx > interventions.length - 1) setIdx(Math.max(0, interventions.length - 1)); }, [interventions.length, idx]);
+  // No effect needed: the index is clamped during render, so removing the last
+  // intervention never leaves it pointing outside the list.
 
   if (interventions.length === 0) return null;
 

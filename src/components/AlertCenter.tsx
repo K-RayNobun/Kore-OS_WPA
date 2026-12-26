@@ -2,7 +2,7 @@ import { X, Info, TriangleAlert, OctagonAlert, BellRing } from 'lucide-react';
 import { useStore, storeApi } from '../store';
 import type { AlertSeverity } from '../types';
 import { relativeTime } from '../format';
-import { cx } from './ui';
+import { cx } from './ui-lib';
 
 const SEV: Record<AlertSeverity, { icon: typeof Info; c: string; ring: string }> = {
   info: { icon: Info, c: 'text-cyan-400', ring: 'border-cyan-900 bg-cyan-950/30' },

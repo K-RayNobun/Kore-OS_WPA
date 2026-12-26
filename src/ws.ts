@@ -3,7 +3,7 @@
 // every frame into the store keyed by session_id, and fires onReconnect so REST
 // state can be re-hydrated (the sockets have no replay).
 
-import { emitUnauthorized, verifyToken } from './api';
+import { emitUnauthorized, fetchWsTicket, verifyToken } from './api';
 import { storeApi } from './store';
 import type { AlertSeverity, Intervention, InterventionType, Mission, TelemetryMetrics } from './types';
 
@@ -50,10 +50,27 @@ export class WsManager {
     s.timer = setTimeout(reconnect, delay);
   }
 
+  /** Ticket for the next handshake, or null when it could not be obtained. */
+  private async wsUrl(path: string): Promise<string | null> {
+    const ticket = await fetchWsTicket({ baseUrl: this.restBaseUrl, token: this.token });
+    if (!ticket) return null;
+    return `${this.baseUrl}${path}?ws_ticket=${encodeURIComponent(ticket)}`;
+  }
+
   private connectCognition() {
     if (!this.mounted) return;
     storeApi.setConnection({ cognition: this.cog.retries === 0 ? 'connecting' : 'reconnecting' });
-    const url = `${this.baseUrl}/api/v1/stream/cognition?token=${encodeURIComponent(this.token)}`;
+    void this.wsUrl('/api/v1/stream/cognition').then((url) => {
+      if (!this.mounted || !url) {
+        // No ticket: the gateway is unreachable or the token was refused.
+        if (!url) this.backoff(this.cog, () => this.connectCognition());
+        return;
+      }
+      this.openCognition(url);
+    });
+  }
+
+  private openCognition(url: string) {
     const ws = new WebSocket(url);
     this.cog.ws = ws;
     let opened = false;
@@ -91,7 +108,16 @@ export class WsManager {
   private connectIntervention() {
     if (!this.mounted) return;
     storeApi.setConnection({ intervention: this.iv.retries === 0 ? 'connecting' : 'reconnecting' });
-    const url = `${this.baseUrl}/api/v1/stream/intervention?token=${encodeURIComponent(this.token)}`;
+    void this.wsUrl('/api/v1/stream/intervention').then((url) => {
+      if (!this.mounted || !url) {
+        if (!url) this.backoff(this.iv, () => this.connectIntervention());
+        return;
+      }
+      this.openIntervention(url);
+    });
+  }
+
+  private openIntervention(url: string) {
     const ws = new WebSocket(url);
     this.iv.ws = ws;
     let opened = false;

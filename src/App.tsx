@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { Key, Globe, LayoutGrid, Radio, CalendarClock, Droplet, Settings, ShieldCheck, LogOut, Plus } from 'lucide-react';
 import {
@@ -19,7 +19,8 @@ import { HealthHeader } from './components/HealthHeader';
 import { InterventionQueue } from './components/InterventionQueue';
 import { AlertCenter } from './components/AlertCenter';
 import { JournalViewer } from './components/JournalViewer';
-import { Modal, BrandMark, Surface, SectionTitle, cx } from './components/ui';
+import { Modal, BrandMark, Surface, SectionTitle } from './components/ui';
+import { cx } from './components/ui-lib';
 import { CommandPalette } from './components/CommandPalette';
 import { ShortcutHelp } from './components/ShortcutHelp';
 import { setRefreshHandler } from './sync';
@@ -48,7 +49,9 @@ export default function App() {
   const [palette, setPalette] = useState(false);
   const wsRef = useRef<WsManager | null>(null);
 
-  const ctx: ApiCtx = { baseUrl: vpsUrl, token };
+  // Stable identity while the URL and token are unchanged: effects that depend
+  // on ctx (WebSocket manager, polling) are not re-run on every render.
+  const ctx: ApiCtx = useMemo(() => ({ baseUrl: vpsUrl, token }), [vpsUrl, token]);
 
   const disconnect = () => {
     localStorage.removeItem('kore_token');
@@ -97,7 +100,7 @@ export default function App() {
     wsRef.current = ws;
 
     return () => { clearInterval(id); window.removeEventListener('online', refresh); ws.stop(); setRefreshHandler(() => {}); };
-  }, [auth, vpsUrl, token]);
+  }, [auth, vpsUrl, token, ctx]);
 
   // Global keyboard layer: palette, help, tab switching, fleet list nav, Esc.
   useEffect(() => {
@@ -194,13 +197,16 @@ export default function App() {
       <InterventionQueue ctx={ctx} />
       {showAlerts && <AlertCenter onClose={() => setShowAlerts(false)} />}
 
-      <CommandPalette
-        open={palette}
-        onClose={() => setPalette(false)}
-        onTab={setTab}
-        onNew={() => setComposing(true)}
-        onOpenMission={(id) => { const m = storeApi.getState().missions[id]; if (m) setSelected(m); }}
-      />
+      {/* Mounted only while open: the query and the selection reset naturally. */}
+      {palette && (
+        <CommandPalette
+          open
+          onClose={() => setPalette(false)}
+          onTab={setTab}
+          onNew={() => setComposing(true)}
+          onOpenMission={(id) => { const m = storeApi.getState().missions[id]; if (m) setSelected(m); }}
+        />
+      )}
       <ShortcutHelp open={help} onClose={() => setHelp(false)} />
 
       <Modal open={composing} onClose={() => setComposing(false)} maxWidth="max-w-md">

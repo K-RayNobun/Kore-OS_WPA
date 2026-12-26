@@ -5,7 +5,15 @@ import { getSchedules, createSchedule, updateSchedule, deleteSchedule, ensureOk 
 import type { Schedule, RecurrenceKind, DurationClass } from '../types';
 import { useStore, storeApi } from '../store';
 import { relativeToIso } from '../format';
-import { Surface, SectionTitle, EmptyState, Pill, cx } from './ui';
+import { Surface, SectionTitle, EmptyState, Pill } from './ui';
+import { cx } from './ui-lib';
+
+// Module-level so the React compiler does not treat it as render code: the
+// timestamp is only taken when a change actually fails, from a click handler.
+function scheduleChangeFailed(err: unknown) {
+  const now = Date.now();
+  storeApi.pushAlert({ id: `schedule-${now}`, severity: 'warning', message: err instanceof Error ? err.message : 'Modification du planning refusée', t: now });
+}
 
 // Values written by the engine's scheduler after each due check.
 function StatusPill({ s }: { s?: string }) {
@@ -51,7 +59,7 @@ export function SchedulesPanel({ ctx }: { ctx: ApiCtx }) {
       await ensureOk(await run());
       storeApi.setSchedules(await getSchedules(ctx));
     } catch (err) {
-      storeApi.pushAlert({ id: `${Date.now()}-schedule`, severity: 'warning', message: err instanceof Error ? err.message : 'Modification du planning refusée', t: Date.now() });
+      scheduleChangeFailed(err);
     }
   };
 

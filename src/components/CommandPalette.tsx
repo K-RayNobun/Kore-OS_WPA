@@ -3,7 +3,8 @@ import type { LucideIcon } from 'lucide-react';
 import { Search, CornerDownLeft, LayoutGrid, Radio, CalendarClock, Droplet, Settings, Plus } from 'lucide-react';
 import { useStore } from '../store';
 import type { NavTab } from '../types';
-import { Modal, cx } from './ui';
+import { Modal } from './ui';
+import { cx } from './ui-lib';
 
 interface Cmd {
   id: string;
@@ -27,13 +28,11 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const missions = useStore((s) => Object.values(s.missions), (a, b) => a.length === b.length);
 
+  // The palette is mounted on open, so the initial state is already a reset.
   useEffect(() => {
-    if (open) {
-      setQ('');
-      setSel(0);
-      setTimeout(() => inputRef.current?.focus(), 0);
-    }
-  }, [open]);
+    const t = setTimeout(() => inputRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, []);
 
   const commands = useMemo<Cmd[]>(() => {
     const list: Cmd[] = [];
@@ -58,12 +57,14 @@ export function CommandPalette({
     return commands.filter((c) => c.label.toLowerCase().includes(s) || (c.hint ?? '').toLowerCase().includes(s));
   }, [q, commands]);
 
-  useEffect(() => { setSel(0); }, [q]);
+  // Derived: the selection can never point outside the filtered list, so no
+  // effect is needed to reset it when the query changes.
+  const cur = Math.min(sel, Math.max(0, filtered.length - 1));
 
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => Math.min(filtered.length - 1, i + 1)); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((i) => Math.max(0, i - 1)); }
-    else if (e.key === 'Enter') { e.preventDefault(); filtered[sel]?.run(); }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(filtered.length - 1, cur + 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(0, cur - 1)); }
+    else if (e.key === 'Enter') { e.preventDefault(); filtered[cur]?.run(); }
   };
 
   if (!open) return null;
@@ -89,12 +90,12 @@ export function CommandPalette({
               key={c.id}
               onMouseEnter={() => setSel(i)}
               onClick={c.run}
-              className={cx('w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left transition', i === sel ? 'bg-zinc-800' : 'hover:bg-zinc-900')}
+              className={cx('w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left transition', i === cur ? 'bg-zinc-800' : 'hover:bg-zinc-900')}
             >
               <c.icon size={13} className="text-zinc-500 shrink-0" />
               <span className="text-[11px] text-zinc-200 truncate flex-1">{c.label}</span>
               {c.hint && <span className="text-[8px] font-mono text-zinc-600 truncate max-w-[8rem]">{c.hint}</span>}
-              {i === sel && <CornerDownLeft size={12} className="text-zinc-600 shrink-0" />}
+              {i === cur && <CornerDownLeft size={12} className="text-zinc-600 shrink-0" />}
             </button>
           ))}
         </div>

@@ -218,6 +218,21 @@ export async function verifyToken(ctx: ApiCtx): Promise<boolean> {
   }
 }
 
+/** One-time 60 s ticket: the WS handshake carries it instead of the real token. */
+export async function fetchWsTicket(ctx: ApiCtx): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(`${ctx.baseUrl}/api/v1/auth/ws-ticket`, {
+      method: 'POST',
+      headers: { 'X-Kore-Core-Token': ctx.token },
+    });
+    if (!res.ok) return null;
+    const body = (await res.json()) as { ticket?: string };
+    return typeof body.ticket === 'string' && body.ticket ? body.ticket : null;
+  } catch {
+    return null;
+  }
+}
+
 // ── Telemetry & budget ───────────────────────────────────────────────────────
 export function getTelemetry(ctx: ApiCtx): Promise<TelemetryMetrics | null> {
   return getJson<TelemetryMetrics | null>(ctx, '/api/v1/telemetry', null);

@@ -10,7 +10,8 @@ import type { Mission, ArtifactRecord, TimelineEntry, CognitionEntry } from '../
 import { useStore } from '../store';
 import { quadrant, QUADRANT_META, policySummary } from '../policy';
 import { relativeTime, formatTokens } from '../format';
-import { StatusBadge, EmptyState, cx } from './ui';
+import { StatusBadge, EmptyState } from './ui';
+import { cx } from './ui-lib';
 
 function ConfirmButton({ label, icon, danger, onConfirm }: { label: string; icon: ReactNode; danger?: boolean; onConfirm: () => void }) {
   const [armed, setArmed] = useState(false);
